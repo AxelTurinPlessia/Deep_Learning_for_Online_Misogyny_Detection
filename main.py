@@ -2,7 +2,7 @@
 
 The script reads stored metrics for the text-only RoBERTa experiments and can
 evaluate the saved MAMI CLIP/RoBERTa+CLIP checkpoints on the validation split.
-MAMI metrics are cached after evaluation so a screencast can rerun quickly.
+Only an explicit refresh loads local checkpoints and runs inference.
 """
 
 from __future__ import annotations
@@ -85,21 +85,13 @@ MAMI_SPLIT_LABELS = {
 REQUIRED_RESULT_PATHS = [
     Path("results/roberta_base/metrics.json"),
     Path("results/roberta_base/post_ocr_predictions.csv"),
-    Path("results/roberta_base/best_model/model.safetensors"),
     Path("results/roberta_emoji/metrics.json"),
     Path("results/roberta_emoji/post_ocr_predictions.csv"),
-    Path("results/roberta_emoji/model/model.safetensors"),
     Path("results/roberta_mixed_post_ocr/metrics.json"),
     Path("results/roberta_mixed_post_ocr/test_predictions.csv"),
-    Path("results/roberta_mixed_post_ocr/best_model/model.safetensors"),
     Path("results/roberta_mixed_synthetic/metrics_real_world_threshold_0p5.json"),
     Path("results/roberta_mixed_synthetic/metrics_synthetic_benchmarks_threshold_0p5.json"),
     Path("results/roberta_mixed_synthetic/synthetic_diagnostic_metrics_threshold_0p5.json"),
-    Path("results/roberta_mixed_synthetic/best_model/model.safetensors"),
-    Path("results/results_clip_mami/model.pt"),
-    Path("results/results_multimodal_roberta_base/model.pt"),
-    Path("results/results_multimodal_roberta_synthetic/model.pt"),
-    Path("results/results_multimodal_weighted/model.pt"),
     Path("results/analysis_step4_roberta_mixed_post_ocr/edos_implicit_explicit_summary.csv"),
     Path("results/analysis_step4_roberta_mixed_post_ocr/gender_bias_analysis.csv"),
     Path("results/analysis_step4_roberta_mixed_post_ocr/full_predictions_with_analysis.csv"),
@@ -108,29 +100,6 @@ REQUIRED_RESULT_PATHS = [
     Path("results/synthetic_diagnostics/synthetic_neutral_counterexample_metrics.csv"),
     Path("results/synthetic_diagnostics/emoji_pairs_summary.csv"),
 ]
-
-DATASET_PATHS = [
-    Path("datasets/combined_external_datasets.csv"),
-    Path("datasets/post_ocr_dataset.csv"),
-    Path("datasets/synthetic/synthetic_train_set.jsonl"),
-    Path("datasets/synthetic/implicit.jsonl"),
-    Path("datasets/synthetic/explicit.json"),
-    Path("datasets/synthetic/counterexamples.jsonl"),
-    Path("datasets/synthetic/pairs.jsonl"),
-    Path("datasets/edos/data/edos_labelled_aggregated.csv"),
-    Path("datasets/Hatemoji/HatemojiBuild/train.csv"),
-    Path("datasets/Hatemoji/HatemojiBuild/validation.csv"),
-    Path("datasets/Hatemoji/HatemojiBuild/test.csv"),
-    Path("datasets/online-misogyny-eacl2021-main/data/final_labels.csv"),
-    Path("datasets/roberta_mixed_post_ocr/train.csv"),
-    Path("datasets/roberta_mixed_post_ocr/val.csv"),
-    Path("datasets/roberta_mixed_post_ocr/test.csv"),
-    Path("datasets/MAMI/train.tsv"),
-    Path("datasets/MAMI/validation.tsv"),
-    Path("datasets/MAMI/test.tsv"),
-    Path("datasets/MAMI/MAMI_2022_images/training_images"),
-]
-
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
@@ -142,7 +111,7 @@ def parse_args() -> argparse.Namespace:
         "--mami-split",
         choices=["validation", "test"],
         default="validation",
-        help="MAMI split used when cached MAMI metrics must be recomputed.",
+        help="MAMI split for explicit refresh only.",
     )
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument(
@@ -157,12 +126,13 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="Evaluate only the first N MAMI rows for a quick smoke test.",
     )
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--skip-mami-eval",
         action="store_true",
         help="Only print cached MAMI metrics. Do not load .pt checkpoints.",
     )
-    parser.add_argument(
+    mode.add_argument(
         "--refresh-mami-metrics",
         action="store_true",
         help="Recompute MAMI metrics even if cached metrics JSON files exist.",
@@ -183,20 +153,26 @@ def validate_inputs(args: argparse.Namespace) -> None:
         print("\nRestore the selected results folders or rerun the corresponding scripts before running main.py.")
         raise SystemExit(1)
 
-    missing_datasets = [
-        args.data_dir / Path(*path.parts[1:])
-        for path in DATASET_PATHS
-        if not (args.data_dir / Path(*path.parts[1:])).exists()
-    ]
-    if missing_datasets:
-        level = "ERROR" if args.refresh_mami_metrics else "WARNING"
-        print(f"{level}: Some datasets are missing from {args.data_dir}:")
-        for path in missing_datasets:
-            print(f"  - {path}")
-        if args.refresh_mami_metrics:
-            print("\nMAMI data is required to recompute MAMI metrics with --refresh-mami-metrics.")
-            raise SystemExit(1)
-        print("Saved result summaries can still be displayed, but recomputation will require these datasets.\n")
+    if not args.refresh_mami_metrics:
+        return
+
+    tsv, images = mami_paths(args.data_dir, args.mami_split)
+    inputs = [tsv]
+    for spec in MAMI_MODELS:
+        inputs.append(resolve(args.results_dir, spec.weights_path))
+        if spec.text_checkpoint:
+            checkpoint = resolve(args.results_dir, spec.text_checkpoint)
+            inputs.extend([checkpoint / "model.safetensors", checkpoint / "config.json",
+                           checkpoint / "tokenizer.json"])
+    missing = [path for path in inputs if not path.is_file()]
+    if not images.is_dir() or not any(images.iterdir()):
+        missing.append(images)
+    if missing:
+        raise SystemExit(
+            "MAMI refresh requires external data and trained checkpoints. "
+            "Missing local inputs:\n" + "\n".join(f"  - {path}" for path in missing)
+            + "\nRun without --refresh-mami-metrics to view the archived results."
+        )
 
 
 def resolve(base: Path, path: Path) -> Path:
@@ -682,7 +658,7 @@ def make_mami_classes(deps: dict[str, Any], device: str, max_len: int = 128):
     class MultimodalModel(nn.Module):
         def __init__(self, text_checkpoint: Path):
             super().__init__()
-            self.text_model = AutoModel.from_pretrained(text_checkpoint)
+            self.text_model = AutoModel.from_pretrained(text_checkpoint, local_files_only=True)
             self.clip_model, _, self.preprocess = open_clip.create_model_and_transforms(
                 "ViT-B-32", pretrained=None
             )
@@ -751,7 +727,7 @@ def evaluate_mami_model(
         if spec.text_checkpoint is None:
             raise ValueError(f"{spec.name} is multimodal but has no text checkpoint.")
         text_checkpoint = resolve(results_dir, spec.text_checkpoint)
-        tokenizer = AutoTokenizer.from_pretrained(text_checkpoint)
+        tokenizer = AutoTokenizer.from_pretrained(text_checkpoint, local_files_only=True)
         model = MultimodalModel(text_checkpoint)
     else:
         model = ClipOnlyModel()
@@ -818,8 +794,8 @@ def summarize_mami(args: argparse.Namespace) -> None:
         else:
             missing_cache.append(spec)
 
-    if missing_cache and not args.skip_mami_eval:
-        print("Computing missing MAMI metrics from saved checkpoints. No training is run.")
+    if args.refresh_mami_metrics:
+        print("Computing MAMI metrics from saved checkpoints. No training is run.")
         for spec in missing_cache:
             print(f"\nEvaluating {spec.name}...")
             try:
@@ -832,12 +808,12 @@ def summarize_mami(args: argparse.Namespace) -> None:
                     args.device,
                     args.limit_mami_samples,
                 )
-            except (RuntimeError, FileNotFoundError) as exc:
-                print(f"  Skipped: {exc}")
-                continue
-            cache_path = resolve(args.results_dir, spec.cache_path)
-            cache_path.parent.mkdir(parents=True, exist_ok=True)
-            cache_path.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
+            except (RuntimeError, OSError, ImportError) as exc:
+                raise SystemExit(f"Cannot refresh {spec.name}: {exc}") from exc
+            # Keep test and partial evaluations separate from the published metrics.
+            output = args.results_dir / "recomputed" / args.mami_split / f"{spec.key}.json"
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
             rows.append(
                     [
                         spec.name,
@@ -864,13 +840,15 @@ def summarize_mami(args: argparse.Namespace) -> None:
         )
 
     print_table(["Model", "Evaluation Split", "N", "Macro F1", "Accuracy", "Source"], rows)
-    print("\nUse --refresh-mami-metrics to recompute these from the saved .pt checkpoints.")
+    if args.refresh_mami_metrics:
+        print(f"Recomputed metrics saved in {args.results_dir / 'recomputed' / args.mami_split}")
 
 
 def main() -> None:
     args = parse_args()
     validate_inputs(args)
-    summarize_artifacts(args.results_dir)
+    if args.refresh_mami_metrics:
+        summarize_artifacts(args.results_dir)
     summarize_roberta(args.results_dir)
     summarize_error_and_diagnostics(args.results_dir)
     summarize_mami(args)
