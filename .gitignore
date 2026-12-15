@@ -4,30 +4,16 @@ __pycache__/
 .venv/
 .env
 .easyocr/
-.DS_Store
+.hf-cache/
 
-checkpoints/
-wandb/
-logs/
-
+# External datasets and generated splits
 data/
 datasets/*
-!datasets/combined_external_datasets.csv
-!datasets/post_ocr_dataset.csv
 !datasets/synthetic/
 !datasets/synthetic/**
-datasets/MAMI/
-datasets/MAMI/**
 fruit_dataset/
 
-*.pt
-*.pth
-*.ckpt
-
-.hf-cache/
-__pycache__/
-
-# Keep only the final result artifacts needed by main.py.
+# Keep selected result folders and ignore other runs.
 results/*
 !results/roberta_base/
 !results/roberta_base/**
@@ -49,3 +35,21 @@ results/*
 !results/analysis_step4_roberta_mixed_post_ocr/**
 !results/synthetic_diagnostics/
 !results/synthetic_diagnostics/**
+
+# Training outputs and model weights
+**/checkpoints/
+checkpoint-*/
+wandb/
+logs/
+runs/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+*.h5
+*.keras
+pytorch_model*.bin
+optimizer*.bin
+training_args.bin
+.DS_Store
