@@ -1,9 +1,7 @@
 # EE559 Deep Learning Project - Group 37
 
 ## Project overview
-This repository contains the code, experiments, and supporting files for our EE559 Deep Learning group project.
-
-Our goal is to develop, train, and evaluate deep learning models for misogyny detection in texts and images (memes).
+We evaluated text and multimodal models for misogyny detection in online posts and memes as part of EPFL’s EE-559 Deep Learning course.
 
 ## Team
 - Léontine Lefranc
@@ -13,82 +11,52 @@ Our goal is to develop, train, and evaluate deep learning models for misogyny de
 ## Project Deliverables
 - [Final Report](./Report_group37.pdf)
 - [Project Poster](./Poster_345240_346164_362559.pdf)
+- [Screencast](./Screencast_main.mov)
 
 ## Repository structure
 ```text
-EE559-DeepLearningProject-g37/
+Deep_Learning_for_Online_Misogyny_Detection/
 ├── README.md
-├── main.py              # final demo/result summary entrypoint
+├── main.py              # archived results and optional evaluation
 ├── requirements.txt
 ├── .gitignore
 ├── scripts/             # data preparation and analysis scripts
 ├── scripts/training/    # training and fine-tuning scripts
-├── datasets/            # local datasets; most are ignored by git
-└── results/             # metrics, predictions, and model checkpoints
+├── datasets/            # synthetic examples and local external data
+└── results/             # metrics, predictions, and model configurations
 ```
-
-## Final results demo
-
-Run the single entrypoint used for the screencast:
-
-```bash
-python main.py
-```
-
-The script prints the checkpoint inventory, summarizes the stored RoBERTa
-metrics used in the report, shows the analysis tables used in the report, and
-prints cached MAMI CLIP/RoBERTa+CLIP metrics. It never trains or fine-tunes a
-model. By default it reads saved result files from `results/`.
-
-The repository uses Git LFS for the large model checkpoints. After cloning,
-run:
-
-```bash
-git lfs install
-git lfs pull
-```
-
-Useful options:
-
-```bash
-# Only show stored metrics and skip loading MAMI .pt checkpoints.
-python main.py --skip-mami-eval
-
-# Recompute MAMI held-out evaluation metrics from saved checkpoints.
-python main.py --refresh-mami-metrics
-```
-
-Training and fine-tuning scripts are in `scripts/training/`. Data preparation
-and analysis scripts remain in `scripts/`.
 
 ## Reproducibility
 
-There are three levels of reproduction.
+### 1. View the archived results
 
-### 1. Show the final report results
-
-This is the command intended for the screencast and for a quick correction run:
+From the repository root, run the following command with Python 3.9 or later.
+Only the standard library is required.
 
 ```bash
 python main.py
 ```
 
-It expects the final `results/` artifacts to be present. It reads stored
-metrics, predictions, and cached MAMI metrics. It does not retrain any model.
-It only does light aggregation from saved prediction CSVs, such as computing
-accuracy or a false-positive rate from already saved predictions.
+The script summarizes RoBERTa predictions, error and bias analyses, synthetic
+diagnostics and cached MAMI metrics from `results/`. It performs no downloads,
+training or inference. The equivalent `--skip-mami-eval` option remains available.
 
 ### 2. Recompute metrics from saved checkpoints
 
-To recompute MAMI metrics from the saved `.pt` checkpoints:
+Trained weights and external datasets are excluded. For evaluation or training,
+install the dependencies in `requirements.txt` in a separate environment.
+For MAMI evaluation, supply the validation TSV and training images described
+below, a local `model.pt` in each of the four `results/results_*/` model
+folders, and `model.safetensors` in the `best_model/` folders of
+`roberta_base`, `roberta_mixed_post_ocr` and `roberta_mixed_synthetic`.
 
 ```bash
 python main.py --refresh-mami-metrics
 ```
 
-This loads the saved MAMI checkpoints and runs inference on
-`datasets/MAMI/validation.tsv`, which is the held-out evaluation split used by
-the MAMI training scripts. It does not train models.
+This runs inference on the held-out validation split. Recomputed metrics go
+to `results/recomputed/validation/`. Use `--mami-split test` with the test TSV
+and test images to evaluate that split separately.
 
 To recompute the post/OCR error and bias analysis from saved predictions:
 
@@ -98,7 +66,7 @@ python scripts/analysis_step4.py \
   --output_dir results/analysis_step4_roberta_mixed_post_ocr
 ```
 
-To recompute the synthetic diagnostic benchmark for a saved RoBERTa checkpoint:
+To recompute the synthetic diagnostic benchmark with local RoBERTa weights in the indicated model directory:
 
 ```bash
 python scripts/step4_synthetic_analysis.py \
@@ -108,9 +76,10 @@ python scripts/step4_synthetic_analysis.py \
 
 ### 3. Retrain or fine-tune models
 
-Training scripts are kept in `scripts/training/`. These scripts are not called
-by `main.py`; they are provided for full reproduction and usually require a GPU
-or a Run:ai job.
+Prepare the external data as described below. Training generally requires a
+GPU and access to the pretrained backbones. Multimodal runs also require the
+corresponding fine-tuned text checkpoints. See the [training instructions](scripts/training/README.md)
+for individual experiments.
 
 Examples:
 
@@ -125,25 +94,18 @@ python scripts/training/multimodal_roberta_synthetic_step5.py
 python scripts/training/multimodal_roberta_FT_step5.py
 ```
 
-The stored `results/roberta_mixed_synthetic` checkpoint was trained with a
-20% synthetic share and `synthetic_sampling=auto`; because the synthetic pool
-contains 2,000 rows, that run reuses synthetic examples. If the intended setup
+The reported mixed synthetic run used a 20% synthetic share and
+`synthetic_sampling=auto`. The run reused examples from the 2,000-row pool. If the intended setup
 is "synthetic examples passed once" (about 8% synthetic share), retrain
 `roberta_synthetic.py` with a without-replacement setup/output directory and
 then retrain the corresponding `roberta_synthetic + CLIP` model.
 
 ## Datasets
 
-The final generated text datasets and synthetic diagnostic datasets are tracked
-in this repository:
-
-```text
-datasets/combined_external_datasets.csv
-datasets/post_ocr_dataset.csv
-datasets/synthetic/
-```
-
-The other text datasets can be loaded with:
+The original synthetic examples are included in [datasets/synthetic/](datasets/synthetic/).
+For text experiments, prepare EDOS, Hatemoji and Online Misogyny data with
+the following commands. Before running OCR, supply the Online Misogyny images
+in `datasets/online-misogyny-eacl2021-main/data/dataset_post_images/`.
 
 ```bash
 python scripts/load_external_datasets.py --print-summary
@@ -188,32 +150,10 @@ datasets/MAMI/
     └── test_images/
 ```
 
-In other words, after installation the repository root should contain
-`datasets/MAMI/train.tsv`, `datasets/MAMI/validation.tsv`, and
-`datasets/MAMI/MAMI_2022_images/`.
-
-Current local dataset sizes:
-
-```text
-datasets/Hatemoji/                         ~842 KB
-datasets/edos/                             ~3.7 MB
-datasets/combined_external_datasets.csv    ~13 MB
-datasets/online-misogyny-eacl2021-main/    ~3.3 MB
-datasets/post_ocr_dataset.csv              ~2.1 MB
-datasets/roberta_mixed_post_ocr/           ~16 MB
-datasets/synthetic/                        ~746 KB
-datasets/MAMI/                             ~1.8 GB, manually installed
-```
-
-The raw external dataset folders can be regenerated with the scripts above. The
-MAMI folder should not be pushed to Git because it is about 1.8 GB and contains
-many image files. It is ignored by `.gitignore` and should be installed
-manually from the Drive link above.
-
 ## Results and model artifacts
 
-`main.py` expects the final `results/` artifacts to exist. These include both
-small metric files and large model checkpoints:
+The following directories contain saved outputs and configurations. Place
+external checkpoints in the corresponding model directories for inference.
 
 ```text
 results/roberta_base/
@@ -228,21 +168,7 @@ results/analysis_step4_roberta_mixed_post_ocr/
 results/synthetic_diagnostics/
 ```
 
-Do not remove `results/` from `.gitignore` and push everything blindly. Some
-checkpoint files are hundreds of MB or more than 1 GB, so GitHub requires Git
-LFS for them. This repository tracks only the final selected result folders and
-uses Git LFS for:
-
-```bash
-git lfs install
-git lfs track "*.pt"
-git lfs track "*.safetensors"
-git add .gitattributes
-```
-
-Then explicitly unignore/add only the final result folders above. Old BERT
-outputs, smoke-test outputs, `results/results_full/`, and
-`results/roberta_mami_step5/` are not needed for the final demo.
+The archived predictions and metrics are sufficient for the default summary.
 
 ## Mixed Real/Synthetic RoBERTa Fine-Tuning
 
@@ -250,7 +176,8 @@ The mixed real/synthetic experiment keeps the model grounded in the original
 mixed real training split while adding synthetic examples as a smaller
 augmentation source.
 
-Run the 80/20 real/synthetic experiment with:
+Supply the fine-tuned post/OCR checkpoint at `--base_model_path` and the generated
+real splits before running the 80/20 experiment.
 
 ```bash
 python scripts/training/roberta_synthetic.py \
